@@ -1,0 +1,113 @@
+services:
+  jellyfin:
+    image: jellyfin/jellyfin
+    container_name: Jellyfin_Server
+    user: 1002:1002
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.jellyfin.rule=Host(`media.spiderfrog.nl`) && PathPrefix(`/`)"
+      - "traefik.http.routers.jellyfin.tls=true"
+      - "traefik.http.routers.jellyfin.entrypoints=websecure"
+      - "traefik.http.services.jellyfin.loadbalancer.server.port=8096"
+      - "traefik.http.routers.jellyfin.service=jellyfin"
+      - "traefik.http.routers.jellyfin.middlewares=vpn-iplist@docker"
+      
+      - "traefik.http.routers.jellyfin-public.rule=Host(`media.stijnvdb.nl`)"
+      - "traefik.http.routers.jellyfin-public.tls=true"
+      - "traefik.http.routers.jellyfin-public.tls.certresolver=letsencryptresolver"
+      - "traefik.http.routers.jellyfin-public.entrypoints=websecure"
+      - "traefik.http.routers.jellyfin-public.service=jellyfin-public"
+      - "traefik.http.services.jellyfin-public.loadbalancer.server.port=8096"
+    volumes:
+      - /home/jellyfin/config:/config
+      - /home/jellyfin/cache:/cache
+      - /home/jellyfin/media:/media
+    restart: 'unless-stopped'
+    environment:
+      - JELLYFIN_PublishedServerUrl=https://media.spiderfrog.nl
+    networks:
+      - Web_Network
+      
+  VPN_Tunnel:
+    image: qmcgaw/gluetun
+    container_name: Jellyfin_VPN_Tunnel
+    cap_add:
+      - NET_ADMIN
+    restart: unless-stopped
+    networks:
+      - VPN_Tunnel_Network
+    environment:
+      - VPN_SERVICE_PROVIDER=surfshark
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=WLw/wv5SCJqgodjzrJ3Qc1dfeyT1JiVqBDNNa9SCel4=
+      - WIREGUARD_ADDRESSES=10.14.0.2/16
+      - SERVER_COUNTRIES=Romania
+      - HTTPPROXY=on
+
+  Torrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: Jellyfin_Torrent
+    environment:
+      - PUID=1002
+      - PGID=1002
+      - TZ=Europe/Amsterdam
+      - WEBUI_PORT=8080
+    volumes:
+      - /home/jellyfin/qbittorrent/config:/config
+      - /home/jellyfin/media:/downloads
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.jellyfin-torrent.rule=Host(`media.spiderfrog.nl`) && PathPrefix(`/qbt`)"
+      - "traefik.http.routers.jellyfin-torrent.tls=true"
+      - "traefik.http.routers.jellyfin-torrent.entrypoints=websecure"
+      - "traefik.http.middlewares.jellyfin-torrent-redirect.redirectregex.regex=^(.*)/qbt$$"
+      - "traefik.http.middlewares.jellyfin-torrent-redirect.redirectregex.replacement=$$1/qbt/"
+      - "traefik.http.middlewares.jellyfin-torrent-strip.stripprefix.prefixes=/qbt/"
+      
+      # appropropriate header changes
+      - "traefik.http.middlewares.jellyfin-torrent-headers.headers.customrequestheaders.X-Frame-Options=SAMEORIGIN"
+      - "traefik.http.middlewares.jellyfin-torrent-headers.headers.customrequestheaders.Referer="
+      - "traefik.http.middlewares.jellyfin-torrent-headers.headers.customrequestheaders.Origin="
+      - "traefik.http.routers.jellyfin-torrent.middlewares=jellyfin-torrent-strip,jellyfin-torrent-redirect,jellyfin-torrent-headers,vpn-iplist@docker"
+      
+      # loadbalancer to *not* pass the host header
+      - "traefik.http.services.jellyfin-torrent.loadbalancer.server.port=8080"
+      - "traefik.http.services.jellyfin-torrent.loadbalancer.passhostheader=false"
+    ports:
+      - 6881:6881
+      - 6881:6881/udp
+    restart: unless-stopped
+    networks:
+      - Web_Network
+      - VPN_Tunnel_Network
+
+  filebrowser:
+    image: hurlenko/filebrowser
+    container_name: Jellyfin_Filebrowser
+    user: 1002:1002
+    volumes:
+      - /home/jellyfin/media:/data
+      - filebrowser2:/config
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.jellyfin-filebrowser.rule=Host(`media.spiderfrog.nl`) && PathPrefix(`/files`)"
+      - "traefik.http.routers.jellyfin-filebrowser.tls=true"
+      - "traefik.http.routers.jellyfin-filebrowser.entrypoints=websecure"
+      - "traefik.http.routers.jellyfin-filebrowser.middlewares=vpn-iplist@docker"
+      - "traefik.http.services.jellyfin-filebrowser.loadbalancer.server.port=8080"
+    environment:
+      - FB_BASEURL=/files
+    restart: unless-stopped
+    networks:
+      - Web_Network
+
+volumes:
+  Jellyfin_config2:
+  filebrowser2:
+
+networks:
+  Web_Network:
+    external: true
+    name: Web_Network
+  VPN_Tunnel_Network:
+  
